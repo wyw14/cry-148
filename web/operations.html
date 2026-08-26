@@ -1,0 +1,34 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>FlueGuard Operations</title>
+  <link rel="stylesheet" href="/assets/app.css?v=2">
+</head>
+<body data-view="operations">
+  <header>
+    <div class="brand"><span class="brand-mark">FG</span><span>FlueGuard Control</span></div>
+    <nav aria-label="Primary"><a href="/operations.html" aria-current="page">Operations</a><a href="/equipment.html">Equipment</a><a href="/interlocks.html">Interlocks</a><a href="/incidents.html">Incidents</a></nav>
+  </header>
+  <main>
+    <div class="title-row"><h1>Combustion operations</h1><span id="updated" class="timestamp"></span></div>
+    <div id="summary" class="summary-strip"></div>
+    <div class="workspace">
+      <div id="content" class="stack"></div>
+      <aside class="panel">
+        <div class="panel-header"><h2>Run controls</h2></div>
+        <div class="panel-body stack">
+          <div class="form-grid">
+            <label>Load MW<input id="load" type="number" min="0" max="60" step="1" value="24"></label>
+            <label>Derate fraction<input id="fraction" type="number" min="0" max="1" step="0.1" value="0.7"></label>
+            <label class="wide">Bypass reason<input id="reason" type="text" value="controlled inspection"></label>
+          </div>
+          <div class="actions"><button class="primary" data-command="start">Start</button><button data-command="derate">Derate</button><button data-command="bypass">Request bypass</button><button class="danger" data-command="stop">Stop</button></div>
+        </div>
+      </aside>
+    </div>
+  </main>
+  <script src="/assets/app.js?v=2"></script>
+</body>
+</html>
