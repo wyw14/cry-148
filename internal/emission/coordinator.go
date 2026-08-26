@@ -2,7 +2,6 @@ package emission
 
 import (
 	"errors"
-	"sort"
 	"sync"
 	"time"
 )
@@ -48,6 +47,10 @@ func (a *Aggregator) Accept(sample Sample) error {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	sequence := reading.SequenceNumber()
+	// The watermark is the highest sequence we have committed in order. A
+	// sample is only truly late once the buffered window has advanced past
+	// its predecessor, which is signalled by a sequence at or below the
+	// watermark. Late arrivals within the window are still buffered below.
 	if sequence <= a.watermark {
 		return ErrBelowWatermark
 	}
@@ -55,22 +58,35 @@ func (a *Aggregator) Accept(sample Sample) error {
 		return nil
 	}
 	a.pending[sequence] = reading
-	a.watermark = sequence
-	delete(a.pending, sequence)
-	a.accepted = append(a.accepted, reading)
-	if uint64(len(a.pending)) > a.window {
-		sequences := make([]uint64, 0, len(a.pending))
-		for candidate := range a.pending {
-			sequences = append(sequences, candidate)
-		}
-		sort.Slice(sequences, func(i, j int) bool { return sequences[i] < sequences[j] })
-		for uint64(len(a.pending)) > a.window {
-			candidate := sequences[0]
-			sequences = sequences[1:]
-			delete(a.pending, candidate)
-		}
+	a.advance()
+	// The pending map is the reorder buffer; keep it bounded by the window.
+	// Once the buffer holds more than `window` readings, the oldest gap
+	// (the sequence just above the watermark) has persisted long enough to
+	// be declared lost: advance the watermark over it so the readings buffered
+	// behind the gap are committed instead of stalled forever.
+	for uint64(len(a.pending)) > a.window {
+		a.watermark++
+		a.advance()
 	}
 	return nil
+}
+
+// advance commits every reading that immediately follows the watermark and
+// rolls the watermark forward across contiguous sequence numbers. When a gap
+// (a missing predecessor) blocks progress the watermark is not advanced,
+// leaving the buffered readings pending until the straggler arrives or the
+// bounded-window loop in Accept declares the gap lost.
+func (a *Aggregator) advance() {
+	for {
+		next := a.watermark + 1
+		reading, ok := a.pending[next]
+		if !ok {
+			return
+		}
+		delete(a.pending, next)
+		a.accepted = append(a.accepted, reading)
+		a.watermark = next
+	}
 }
 
 func (a *Aggregator) Watermark() uint64 {
