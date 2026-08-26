@@ -9,12 +9,17 @@ import (
 
 var ErrUnknownParticipant = errors.New("unknown purge participant")
 
+// PurgeBarrier tracks fan arrivals for a single purge round. Arrivals are
+// keyed by participant, so a retry from a fan that already arrived is
+// idempotent: it refreshes that participant's timestamp but never counts as
+// an additional participant. Completion is derived from the set of distinct
+// arrivals, not a raw event counter, so a duplicate arrival cannot satisfy a
+// missing fan.
 type PurgeBarrier struct {
 	mu       sync.RWMutex
 	round    string
 	required map[string]struct{}
 	arrived  map[string]time.Time
-	arrivals int
 }
 
 func NewPurgeBarrier(round string, required []string) *PurgeBarrier {
@@ -34,9 +39,11 @@ func (b *PurgeBarrier) Arrive(round, participant string, now time.Time) (bool, e
 	if _, ok := b.required[participant]; !ok {
 		return false, ErrUnknownParticipant
 	}
+	// A retry from an already-arrived participant only refreshes its
+	// timestamp; it must not advance the completion count, otherwise a
+	// duplicate arrival would stand in for a fan that never started.
 	b.arrived[participant] = now.UTC()
-	b.arrivals++
-	return b.arrivals == len(b.required), nil
+	return len(b.arrived) == len(b.required), nil
 }
 
 func (b *PurgeBarrier) Reset(round string, required []string) {
@@ -45,7 +52,6 @@ func (b *PurgeBarrier) Reset(round string, required []string) {
 	b.round = round
 	b.required = make(map[string]struct{}, len(required))
 	b.arrived = make(map[string]time.Time, len(required))
-	b.arrivals = 0
 	for _, participant := range required {
 		b.required[participant] = struct{}{}
 	}
