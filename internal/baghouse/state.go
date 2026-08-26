@@ -31,6 +31,16 @@ type Compartment struct {
 	mu       sync.RWMutex
 	state    CompartmentState
 	once     sync.Once
+	// sendMu guards the lifetime of c.commands: it is held by Send while a
+	// command is in flight into the channel and by Shutdown while closing it.
+	// This keeps the "is this compartment still routable?" check and the
+	// actual send in one critical section with the close, so a concurrent
+	// isolation can never observe a live channel and then close it while a
+	// dispatch is mid-send. It is distinct from mu (which only protects the
+	// reported state) so the processing loop's state writes cannot deadlock
+	// against a blocked, buffer-full send.
+	sendMu sync.Mutex
+	closed bool
 }
 
 func NewCompartment(id string, capacity int, now time.Time) *Compartment {
@@ -59,25 +69,34 @@ func (c *Compartment) Start() {
 	}()
 }
 
-func (c *Compartment) Send(command Command) error {
-	c.mu.RLock()
-	isolated := c.state.Isolated
-	c.mu.RUnlock()
-	if isolated {
+func (c *Compartment) Send(command Command) (err error) {
+	c.sendMu.Lock()
+	closed := c.closed
+	if !closed {
+		c.commands <- command
+	}
+	c.sendMu.Unlock()
+	if closed {
 		return ErrCompartmentClosed
 	}
-	c.commands <- command
 	return nil
 }
 
 func (c *Compartment) Shutdown(now time.Time) {
 	c.once.Do(func() {
+		// Mark the channel closed under sendMu so any in-flight Send either
+		// completes its send before we close or observes closed==true and
+		// refuses. The two can never overlap, which is what eliminates the
+		// "send on closed channel" panic.
+		c.sendMu.Lock()
+		c.closed = true
+		close(c.commands)
+		c.sendMu.Unlock()
 		c.mu.Lock()
 		c.state.Active = false
 		c.state.Isolated = true
 		c.state.UpdatedAt = now.UTC()
 		c.mu.Unlock()
-		close(c.commands)
 		<-c.done
 	})
 }

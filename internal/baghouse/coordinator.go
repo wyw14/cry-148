@@ -38,6 +38,11 @@ func (r *Router) Dispatch(command Command) error {
 		targets = append(targets, target)
 	}
 	r.mu.RUnlock()
+	// From here each target may be isolated concurrently: a compartment can be
+	// removed from the map and have Shutdown called on it while we still hold
+	// its pointer. Send is safe against that — it serializes with Shutdown on
+	// the compartment's sendMu and returns ErrCompartmentClosed if it lost the
+	// race — so this lock-free fan-out no longer panics.
 	result := make([]error, 0)
 	for _, target := range targets {
 		if err := target.Send(command); err != nil {
@@ -62,8 +67,13 @@ func (r *Router) Isolate(id string, now time.Time) error {
 			break
 		}
 	}
-	target.Shutdown(now)
 	r.mu.Unlock()
+	// Drain and close the compartment outside the router lock so the rest of
+	// the plant can keep dispatching to the surviving compartments while this
+	// one winds down. Any Dispatch that already captured this target pointer
+	// is serialized against the close by Send/Shutdown's shared sendMu, so it
+	// observes ErrCompartmentClosed instead of panicking.
+	target.Shutdown(now)
 	return nil
 }
 
