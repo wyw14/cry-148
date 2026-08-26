@@ -55,6 +55,15 @@ func NewRing(capacity int) *Ring {
 func (r *Ring) Add(value Alarm) Alarm {
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	// The ring is fixed-capacity: once it wraps, writing to r.next overwrites
+	// the oldest live alarm. Evict that alarm's ID from the index so a stale
+	// lookup can no longer resolve to the slot's new occupant (which would
+	// return the wrong alarm or acknowledge the wrong one).
+	if previous := r.items[r.next]; previous.ID != "" {
+		if position, ok := r.index[previous.ID]; ok && position == r.next {
+			delete(r.index, previous.ID)
+		}
+	}
 	r.items[r.next] = value
 	r.index[value.ID] = r.next
 	r.next++
@@ -72,7 +81,14 @@ func (r *Ring) Get(id string) (Alarm, bool) {
 	if !ok {
 		return Alarm{}, false
 	}
-	return r.items[position], true
+	// The index is only an accelerator; the slot's actual occupant is the
+	// truth. If the entry is stale (its slot now holds a different alarm),
+	// treat the lookup as a miss rather than returning the wrong identity.
+	value := r.items[position]
+	if value.ID != id {
+		return Alarm{}, false
+	}
+	return value, true
 }
 
 func (r *Ring) Acknowledge(id, operator string, now time.Time) (Alarm, error) {
@@ -83,6 +99,11 @@ func (r *Ring) Acknowledge(id, operator string, now time.Time) (Alarm, error) {
 		return Alarm{}, ErrAlarmNotFound
 	}
 	value := r.items[position]
+	// Guard against a stale index entry pointing at a slot that has since been
+	// overwritten by a different alarm — never acknowledge the wrong one.
+	if value.ID != id {
+		return Alarm{}, ErrAlarmNotFound
+	}
 	value.Acknowledged = true
 	value.AcknowledgedBy = operator
 	value.UpdatedAt = now.UTC()
