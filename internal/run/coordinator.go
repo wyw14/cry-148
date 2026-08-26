@@ -105,11 +105,14 @@ func (c *Coordinator) Heartbeat(name string, now time.Time) error {
 }
 
 func (c *Coordinator) Derate(timeout time.Duration, action func(context.Context) error) error {
-	c.mu.Lock()
-	c.runCtx, c.cancelRun = context.WithTimeout(c.runCtx, timeout)
-	shared := c.runCtx
-	c.mu.Unlock()
-	return action(shared)
+	c.mu.RLock()
+	runCtx := c.runCtx
+	c.mu.RUnlock()
+	// Scope the timeout to this derate attempt only so a slow derate fails in
+	// isolation instead of cancelling the shared run context.
+	ctx, cancel := context.WithTimeout(runCtx, timeout)
+	defer cancel()
+	return action(ctx)
 }
 
 func (c *Coordinator) Stop(now time.Time) {
